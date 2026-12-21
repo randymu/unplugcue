@@ -1,5 +1,5 @@
 import XCTest
-@testable import LaCieSafeOff
+@testable import UnplugCue
 
 final class DiskInventoryTests: XCTestCase {
     private func fixture(internalDisk: Bool = false, virtual: Bool = false) -> (list: [String: Any], infos: [String: [String: Any]]) {

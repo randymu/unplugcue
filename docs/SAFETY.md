@@ -2,11 +2,11 @@
 
 **English** | [简体中文](SAFETY.zh-CN.md)
 
-See [test coverage](TESTING.md) for the current 2.1.1 verification record.
+See [test coverage](TESTING.md) for the current 2.2.0 preview verification record.
 
 UnplugCue only requests a normal macOS unmount. It does not force unmount, terminate other apps, format a disk, repair a filesystem, assess drive health, or control power.
 
-Identity verification and submission to diskutil are not atomic. An extreme hot-swap race remains possible. Do not swap or unplug devices during an operation. A 60-second delay does not establish that a mechanical drive has stopped spinning.
+Identity verification and submission to diskutil are not atomic. An extreme hot-swap race remains possible. Do not swap or unplug devices during an operation. A reminder countdown delay (60 seconds by default, customizable from 5 to 600 seconds) does not establish that a mechanical drive has stopped spinning.
 
 Open-file inspection is permission-limited and may be incomplete. A timeout does not establish that the system request was cancelled. Wait and verify in Disk Utility; do not immediately retry, restart the app to retry, or power off.
 

@@ -6,14 +6,6 @@ import DiskArbitration
 import Foundation
 import IOKit
 
-struct DiskIdentity: Codable, Equatable {
-    let volumeUUID: String
-    let mediaUUID: String?
-    let model: String
-    let size: Int64
-    let volumeName: String
-}
-
 enum OccupantKind: String, Equatable, Sendable {
     case application
     case backgroundProcess
@@ -21,9 +13,9 @@ enum OccupantKind: String, Equatable, Sendable {
 
     var displayName: String {
         switch self {
-        case .application: "应用"
-        case .backgroundProcess: "后台进程"
-        case .systemService: "系统服务"
+        case .application: L10n.text("App")
+        case .backgroundProcess: L10n.text("Background process")
+        case .systemService: L10n.text("System service")
         }
     }
 }
@@ -58,10 +50,10 @@ enum DiskServiceError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .commandFailed(let message): message
-        case .invalidDiskInfo: "无法读取完整的硬盘身份信息。"
-        case .identityMismatch: "硬盘身份或分区已变化，已停止操作；请重新检查并确认设备。"
+        case .invalidDiskInfo: L10n.text("Complete drive identity information could not be read.")
+        case .identityMismatch: L10n.text("The drive identity or partitions have changed. Operation stopped; check again and verify the device.")
         case .unsafeDisk(let message): message
-        case .disconnected: "目标硬盘已经断开，未执行卸载。"
+        case .disconnected: L10n.text("The target drive is disconnected. No unmount was performed.")
         }
     }
 }
@@ -131,7 +123,7 @@ actor DiskService: DiskServicing {
             return ExternalDisk(id: disk.id, wholeDisk: disk.wholeDisk, model: disk.model, size: disk.size,
                                 solidState: disk.solidState, connection: disk.connection,
                                 identityTokens: disk.identityTokens, volumes: disk.volumes,
-                                safetyIssue: "无法确认本次连接的硬件身份，请重新连接后再检查。")
+                                safetyIssue: L10n.text("The hardware identity of this connection could not be verified. Reconnect the drive and check again."))
         }
     }
 
@@ -167,7 +159,7 @@ actor DiskService: DiskServicing {
     func occupyingProcesses(at mountPoint: String) throws -> (occupants: [DiskOccupant], warning: String?) {
         let result = run("/usr/sbin/lsof", ["-nP", "-F0pcfn", "+f", "--", mountPoint])
         guard result.status == 0 || result.status == 1 else {
-            throw DiskServiceError.commandFailed("无法检查正在使用硬盘的应用：\(result.stderr.trimmed)")
+            throw DiskServiceError.commandFailed(L10n.text("Could not check apps using this drive: %@", String(describing: result.stderr.trimmed)))
         }
 
         let records = OccupancyParser.records(result.stdout, mountPoint: mountPoint)
@@ -204,8 +196,8 @@ actor DiskService: DiskServicing {
             let sortedPaths = Array(Set(record.paths)).sorted()
             let trashOnly = isTrashOnlyAccess(paths: sortedPaths, mountPoint: mountPoint)
             let blocksSafeUnmount = !isExpectedSystemService && !trashOnly
-            let note = sortedPaths.isEmpty ? "发现进程，但文件路径无法完整读取。"
-                : (trashOnly ? "只打开了废纸篓目录，是否阻碍卸载由 macOS 判断。" : nil)
+            let note = sortedPaths.isEmpty ? L10n.text("A process was found, but its file paths could not be read completely.")
+                : (trashOnly ? L10n.text("Only the Trash directory is open. macOS decides whether this prevents unmounting.") : nil)
             return DiskOccupant(
                 pid: pid,
                 command: record.command,
@@ -219,7 +211,7 @@ actor DiskService: DiskServicing {
             )
         }
         let warning = result.stderr.trimmed.isEmpty ? nil
-            : "占用检查有警告，结果可能不完整：\(result.stderr.trimmed)"
+            : L10n.text("Open-file check warning; results may be incomplete: %@", String(describing: result.stderr.trimmed))
         return (occupants.sorted {
             if $0.blocksSafeUnmount != $1.blocksSafeUnmount { return $0.blocksSafeUnmount && !$1.blocksSafeUnmount }
             if $0.kind != $1.kind { return $0.kind.rawValue < $1.kind.rawValue }
@@ -256,7 +248,7 @@ actor DiskService: DiskServicing {
 
     func unmountWholeDisk(_ expected: ExternalDisk) throws -> Bool {
         guard !unmountCommandsSuspended else {
-            throw DiskServiceError.unsafeDisk("先前的卸载命令超时，结果尚不确定。本次运行已暂停后续卸载；请等待并在磁盘工具确认状态，不要立即拔线或关电。")
+            throw DiskServiceError.unsafeDisk(L10n.text("An earlier unmount command timed out and its result is uncertain. Further unmounts are disabled for this session. Wait and check Disk Utility before unplugging or turning off the enclosure."))
         }
         guard let current = try locate(expected) else { throw DiskServiceError.disconnected }
         guard current.isMounted else { return false }
@@ -298,14 +290,14 @@ actor DiskService: DiskServicing {
         }
         if result.status == -2 {
             unmountCommandsSuspended = true
-            throw DiskServiceError.unsafeDisk("卸载命令超时，系统请求可能仍在处理。本次运行已暂停后续卸载；请在磁盘工具确认状态，不能依据此次结果关电。")
+            throw DiskServiceError.unsafeDisk(L10n.text("The unmount command timed out; macOS may still be processing it. Further unmounts are disabled for this session. Check Disk Utility; this result does not confirm that it is safe to turn off the enclosure."))
         }
         guard result.status == 0 else {
             let detail = result.stderr.trimmed.isEmpty ? result.stdout.trimmed : result.stderr.trimmed
-            throw DiskServiceError.commandFailed(detail.isEmpty ? "macOS 未能卸载硬盘。" : detail)
+            throw DiskServiceError.commandFailed(detail.isEmpty ? L10n.text("macOS could not unmount the drive.") : detail)
         }
         guard let after = try locate(current), !after.isMounted else {
-            throw DiskServiceError.unsafeDisk("卸载命令已返回，但无法确认所有卷均已卸载；不会启动倒计时。")
+            throw DiskServiceError.unsafeDisk(L10n.text("The command returned, but not all volumes could be confirmed unmounted. No countdown will start."))
         }
         return true
     }
@@ -392,7 +384,7 @@ actor DiskService: DiskServicing {
                      prelaunch: (() throws -> Void)? = nil) -> CommandResult {
         let process = Process()
         let temporaryDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("LaCieSafeOff-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("UnplugCue-\(UUID().uuidString)", isDirectory: true)
         let outputURL = temporaryDirectory.appendingPathComponent("stdout")
         let errorURL = temporaryDirectory.appendingPathComponent("stderr")
         process.executableURL = URL(fileURLWithPath: executable)
@@ -424,7 +416,7 @@ actor DiskService: DiskServicing {
                 try error.close()
                 try? FileManager.default.removeItem(at: temporaryDirectory)
                 let command = ([executable] + arguments).joined(separator: " ")
-                return CommandResult(status: -2, stdout: "", stderr: "系统磁盘命令超时，结果不确定：\(command)")
+                return CommandResult(status: -2, stdout: "", stderr: L10n.text("The system disk command timed out; its result is uncertain: %@", String(describing: command)))
             }
             try output.close()
             try error.close()
@@ -442,7 +434,7 @@ actor DiskService: DiskServicing {
 
 enum OccupancyParser {
     struct Record {
-        var command = "未知进程"
+        var command = L10n.text("Unknown process")
         var paths: [String] = []
     }
 
@@ -453,7 +445,7 @@ enum OccupancyParser {
         for raw in output.split(separator: "\0", omittingEmptySubsequences: true) {
             let field = raw.drop(while: { $0 == "\n" })
             guard let kind = field.first else { continue }
-            let value = String(field.dropFirst())
+            let value = decodeField(String(field.dropFirst()))
             switch kind {
             case "p":
                 currentPID = Int32(value)
@@ -468,6 +460,59 @@ enum OccupancyParser {
             }
         }
         return records
+    }
+
+    // lsof safestr() escapes non-ASCII UTF-8 bytes as \xHH plus \\, \n, \r, \t.
+    static func decodeField(_ raw: String) -> String {
+        guard raw.contains("\\") else { return raw }
+        let input = Array(raw.utf8)
+        var output: [UInt8] = []
+        output.reserveCapacity(input.count)
+        var index = 0
+        while index < input.count {
+            let byte = input[index]
+            if byte == 0x5C, index + 1 < input.count {
+                let next = input[index + 1]
+                switch next {
+                case 0x5C:
+                    output.append(0x5C)
+                    index += 2
+                    continue
+                case 0x6E:
+                    output.append(0x0A)
+                    index += 2
+                    continue
+                case 0x72:
+                    output.append(0x0D)
+                    index += 2
+                    continue
+                case 0x74:
+                    output.append(0x09)
+                    index += 2
+                    continue
+                case 0x78 where index + 3 < input.count:
+                    if let hi = hexValue(input[index + 2]), let lo = hexValue(input[index + 3]) {
+                        output.append((hi << 4) | lo)
+                        index += 4
+                        continue
+                    }
+                default:
+                    break
+                }
+            }
+            output.append(byte)
+            index += 1
+        }
+        return String(bytes: output, encoding: .utf8) ?? String(decoding: output, as: UTF8.self)
+    }
+
+    private static func hexValue(_ ascii: UInt8) -> UInt8? {
+        switch ascii {
+        case 0x30...0x39: ascii - 0x30
+        case 0x41...0x46: ascii - 0x37
+        case 0x61...0x66: ascii - 0x57
+        default: nil
+        }
     }
 }
 

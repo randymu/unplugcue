@@ -2,6 +2,7 @@
 // Licensed under the UnplugCue Free Use and Non-Sale License 1.0.
 import AppKit
 import Foundation
+import SwiftUI
 import UniformTypeIdentifiers
 @preconcurrency import UserNotifications
 
@@ -24,28 +25,44 @@ final class AppModel: ObservableObject {
     @Published private(set) var isRefreshing = false
     @Published private(set) var isPerformingOperation = false
     @Published private(set) var discoveryError: String?
-    @Published private var delayPreferences: [String: Bool] = [:]
+    @Published private(set) var settingsError: String?
+    @Published private(set) var systemIsDark: Bool
+    @Published private var preferences = ReminderPreferences()
+    private let preferencesStore: PreferencesStore
+    private var settingsAvailable = true
 
     private let service: any DiskServicing
     private let notificationsEnabled: Bool
+    private let syncsApplicationChrome: Bool
     private var countdownTasks: [String: Task<Void, Never>] = [:]
     private var watcher: DiskWatcher?
+    private var appearanceObserver: NSObjectProtocol?
     private var refreshTask: Task<Void, Never>?
     private var safetyMonitorTask: Task<Void, Never>?
-    private var legacyIdentities: [DiskIdentity] = []
-    private static var supportURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/LaCieSafeOff", isDirectory: true)
-    }
-
-    init(service: any DiskServicing = DiskService(), monitoring: Bool = true, notificationsEnabled: Bool = true) {
+    init(service: any DiskServicing = DiskService(), monitoring: Bool = true, notificationsEnabled: Bool = true,
+         preferencesStore: PreferencesStore = .live, syncsApplicationChrome: Bool? = nil) {
         self.service = service
         self.notificationsEnabled = notificationsEnabled
-        if let data = try? Data(contentsOf: Self.supportURL.appendingPathComponent("preferences.json")),
-           let values = try? JSONDecoder().decode([String: Bool].self, from: data) { delayPreferences = values }
-        for filename in ["target.json", "target-8t.json"] {
-            if let data = try? Data(contentsOf: Self.supportURL.appendingPathComponent(filename)),
-               let identity = try? JSONDecoder().decode(DiskIdentity.self, from: data) { legacyIdentities.append(identity) }
+        self.preferencesStore = preferencesStore
+        let shouldSyncChrome = syncsApplicationChrome ?? monitoring
+        self.syncsApplicationChrome = shouldSyncChrome
+        self.systemIsDark = SystemAppearanceReader.currentSystemIsDark()
+        do { preferences = try preferencesStore.load() }
+        catch {
+            settingsAvailable = false
+            settingsError = L10n.text("Could not load or migrate reminder settings. Existing files were kept unchanged: %@", error.localizedDescription)
+        }
+        if shouldSyncChrome {
+            appearanceObserver = DistributedNotificationCenter.default().addObserver(
+                forName: SystemAppearanceReader.interfaceThemeChangedNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleSystemAppearanceChanged()
+                }
+            }
+            syncApplicationChrome()
         }
         guard monitoring, !ProcessInfo.processInfo.arguments.contains("--diagnostics") else { return }
         watcher = DiskWatcher { [weak self] in self?.scheduleRefresh() }
@@ -59,23 +76,122 @@ final class AppModel: ObservableObject {
         }
     }
 
+    var reminderDelaySeconds: Int { preferences.reminderDelaySeconds }
+    var appAppearance: AppAppearancePreference { preferences.appAppearance }
+    var iconFollowsSystem: Bool { preferences.iconFollowsSystem }
+    var lightSystemIconStyle: AppIconStyle { preferences.lightSystemIconStyle }
+    var darkSystemIconStyle: AppIconStyle { preferences.darkSystemIconStyle }
+    var fixedIconStyle: AppIconStyle { preferences.fixedIconStyle }
+
+    var resolvedColorScheme: ColorScheme {
+        AppearanceLogic.resolvedColorScheme(appAppearance: preferences.appAppearance, systemIsDark: systemIsDark)
+    }
+
+    var preferredColorScheme: ColorScheme? {
+        switch preferences.appAppearance {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    var resolvedIconStyle: AppIconStyle {
+        AppearanceLogic.resolvedIconStyle(
+            iconFollowsSystem: preferences.iconFollowsSystem,
+            systemIsDark: systemIsDark,
+            lightSlot: preferences.lightSystemIconStyle,
+            darkSlot: preferences.darkSystemIconStyle,
+            fixed: preferences.fixedIconStyle
+        )
+    }
+
+    var dockIconImage: NSImage {
+        AppIconRenderer.dockImage(for: resolvedIconStyle)
+    }
+
+    func handleSystemAppearanceChanged() {
+        systemIsDark = SystemAppearanceReader.currentSystemIsDark()
+        syncApplicationChrome()
+    }
+
+    func syncApplicationChrome() {
+        guard syncsApplicationChrome, let app = NSApp else { return }
+        switch preferences.appAppearance {
+        case .system:
+            if app.appearance != nil { app.appearance = nil }
+        case .light:
+            if app.appearance?.name != .aqua { app.appearance = NSAppearance(named: .aqua) }
+        case .dark:
+            if app.appearance?.name != .darkAqua { app.appearance = NSAppearance(named: .darkAqua) }
+        }
+        app.applicationIconImage = AppIconRenderer.dockImage(for: resolvedIconStyle)
+    }
+
+    private func updatePreferences(_ mutate: (inout ReminderPreferences) -> Void) {
+        guard settingsAvailable else { return }
+        var updated = preferences
+        mutate(&updated)
+        updated.reminderDelaySeconds = ReminderPreferences.clampedDelaySeconds(updated.reminderDelaySeconds)
+        do {
+            try preferencesStore.save(updated)
+            preferences = updated
+            settingsError = nil
+            syncApplicationChrome()
+        } catch {
+            settingsError = L10n.text("Could not save reminder settings: %@", error.localizedDescription)
+        }
+    }
+
     func state(for disk: ExternalDisk) -> State { states[disk.id] ?? .ready }
 
     func waitsBeforeReminder(for disk: ExternalDisk) -> Bool {
-        if let preference = delayPreferences[disk.id] { return preference }
-        let wasLaCie = legacyIdentities.contains { identity in
-            disk.volumes.contains { $0.uuid?.caseInsensitiveCompare(identity.volumeUUID) == .orderedSame }
+        if let preference = preferences.reminderDelays[disk.id] { return preference }
+        let hadLegacyPreference = disk.volumes.contains { volume in
+            guard let uuid = volume.uuid else { return false }
+            return preferences.inheritedDelayedVolumeUUIDs.contains(uuid.lowercased())
         }
-        return wasLaCie || disk.solidState != true
+        return hadLegacyPreference || disk.solidState != true
     }
 
     func setWaitsBeforeReminder(_ enabled: Bool, for disk: ExternalDisk) {
-        delayPreferences[disk.id] = enabled
-        do {
-            try FileManager.default.createDirectory(at: Self.supportURL, withIntermediateDirectories: true)
-            try JSONEncoder().encode(delayPreferences).write(to: Self.supportURL.appendingPathComponent("preferences.json"), options: .atomic)
-        } catch { states[disk.id] = .failed("无法保存提醒设置：\(error.localizedDescription)") }
+        updatePreferences { $0.reminderDelays[disk.id] = enabled }
     }
+
+    func setReminderDelaySeconds(_ seconds: Int) {
+        updatePreferences { $0.reminderDelaySeconds = ReminderPreferences.clampedDelaySeconds(seconds) }
+    }
+
+    func setAppAppearance(_ appearance: AppAppearancePreference) {
+        updatePreferences { $0.appAppearance = appearance }
+    }
+
+    func setIconFollowsSystem(_ follows: Bool) {
+        updatePreferences { $0.iconFollowsSystem = follows }
+    }
+
+    func setIconStyle(_ style: AppIconStyle, darkSlot: Bool?) {
+        updatePreferences { prefs in
+            if prefs.iconFollowsSystem {
+                if darkSlot == true { prefs.darkSystemIconStyle = style }
+                else { prefs.lightSystemIconStyle = style }
+            } else {
+                prefs.fixedIconStyle = style
+            }
+        }
+    }
+
+    func resetDisplayAndTimerSettings() {
+        updatePreferences { prefs in
+            prefs.reminderDelaySeconds = ReminderPreferences.defaultDelaySeconds
+            prefs.appAppearance = .system
+            prefs.iconFollowsSystem = true
+            prefs.lightSystemIconStyle = .warmOrange
+            prefs.darkSystemIconStyle = .slateOrange
+            prefs.fixedIconStyle = .slateOrange
+        }
+    }
+
+    var canEditReminderSettings: Bool { settingsAvailable }
 
     var menuBarSymbol: String {
         if states.values.contains(where: { if case .countdown = $0 { true } else { false } }) { return "timer" }
@@ -89,13 +205,13 @@ final class AppModel: ObservableObject {
 
     func exportDiagnostics() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "SafeOff-diagnostics.plist"
+        panel.nameFieldStringValue = "UnplugCue-diagnostics.plist"
         panel.allowedContentTypes = [UTType(filenameExtension: "plist") ?? .data]
-        panel.message = "只读取设备信息，不卸载磁盘。文件包含磁盘名称与 UUID，仅保存在你选择的位置。"
+        panel.message = L10n.text("Reads device information without unmounting drives. The file includes drive names and UUIDs and is saved only to the location you choose.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
             do { try await DiskService().diagnosticData().write(to: url, options: .atomic) }
-            catch { discoveryError = "导出诊断失败：\(error.localizedDescription)" }
+            catch { discoveryError = L10n.text("Could not export diagnostics: %@", String(describing: error.localizedDescription)) }
         }
     }
 
@@ -122,7 +238,7 @@ final class AppModel: ObservableObject {
                 } else if let priorDisk, !priorDisk.matches(disk) {
                     countdownTasks[disk.id]?.cancel()
                     clearReadyNotification(for: disk.id)
-                    states[disk.id] = .failed("设备身份或分区已变化，请核对新设备后重新检查。")
+                    states[disk.id] = .failed(L10n.text("The device identity or partitions have changed. Verify the device and check again."))
                 } else if !disk.isMounted {
                     switch states[disk.id] {
                     case .countdown?, .safeToDisconnect?: break
@@ -151,7 +267,7 @@ final class AppModel: ObservableObject {
             for id in Array(states.keys) {
                 switch states[id] {
                 case .countdown?, .safeToDisconnect?, .alreadyUnmounted?:
-                    invalidateSafety(for: id, message: "无法确认当前卸载状态，请重新检查：\(error.localizedDescription)")
+                    invalidateSafety(for: id, message: L10n.text("The current unmount state could not be verified. Check again: %@", String(describing: error.localizedDescription)))
                 default: break
                 }
             }
@@ -212,7 +328,7 @@ final class AppModel: ObservableObject {
                     replace(latest)
                     let result = await service.occupyingProcesses(on: latest)
                     states[expected.id] = .busy(result.occupants, result.warning, failure)
-                } catch { states[expected.id] = .failed("\(failure)\n复查失败：\(error.localizedDescription)") }
+                } catch { states[expected.id] = .failed(L10n.text("%@\nThe follow-up check failed: %@", String(describing: failure), String(describing: error.localizedDescription))) }
             }
         } catch { states[expected.id] = .failed(error.localizedDescription) }
     }
@@ -231,16 +347,17 @@ final class AppModel: ObservableObject {
     private func clearReadyNotification(for id: String) {
         guard notificationsEnabled else { return }
         let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: ["safeoff-\(id)"])
-        center.removeDeliveredNotifications(withIdentifiers: ["safeoff-\(id)"])
+        center.removePendingNotificationRequests(withIdentifiers: ["unplugcue-\(id)"])
+        center.removeDeliveredNotifications(withIdentifiers: ["unplugcue-\(id)"])
     }
 
     private func startCountdown(for disk: ExternalDisk) {
         countdownTasks[disk.id]?.cancel()
-        states[disk.id] = .countdown(60)
+        let delaySeconds = preferences.reminderDelaySeconds
+        states[disk.id] = .countdown(delaySeconds)
         countdownTasks[disk.id] = Task { [weak self] in
             guard let self else { return }
-            let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+            let deadline = ContinuousClock.now.advanced(by: .seconds(delaySeconds))
             var ticks = 0
             while ContinuousClock.now < deadline {
                 guard !Task.isCancelled else { return }
@@ -274,7 +391,7 @@ final class AppModel: ObservableObject {
             }
             return true
         } catch {
-            if !Task.isCancelled { invalidateSafety(for: disk.id, message: "提醒已停止，无法确认卸载状态：\(error.localizedDescription)") }
+            if !Task.isCancelled { invalidateSafety(for: disk.id, message: L10n.text("Reminder stopped because the unmount state could not be verified: %@", String(describing: error.localizedDescription))) }
             return false
         }
     }
@@ -283,8 +400,8 @@ final class AppModel: ObservableObject {
         guard notificationsEnabled else { return }
         NSSound(named: "Glass")?.play()
         let content = UNMutableNotificationContent()
-        content.title = "\(disk.name) 已安全卸载"
-        content.body = delayed ? "可以关闭硬盘电源或拔掉连接线。" : "可以拔掉连接线。"
+        content.title = L10n.text("%@ has been safely unmounted", String(describing: disk.name))
+        content.body = delayed ? L10n.text("You can turn off the drive enclosure or unplug its cable.") : L10n.text("You can unplug the cable.")
         content.sound = .default
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, _ in
@@ -292,7 +409,7 @@ final class AppModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.states[disk.id] == .safeToDisconnect,
                       await self.verifyStillUnmounted(disk), self.states[disk.id] == .safeToDisconnect else { return }
-                try? await center.add(UNNotificationRequest(identifier: "safeoff-\(disk.id)", content: content, trigger: nil))
+                try? await center.add(UNNotificationRequest(identifier: "unplugcue-\(disk.id)", content: content, trigger: nil))
             }
         }
     }

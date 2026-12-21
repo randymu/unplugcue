@@ -4,59 +4,70 @@
 
 <img src="Resources/AppIcon-1024.png" width="112" alt="UnplugCue app icon">
 
-Check open files before unmounting an external drive, then get a reminder to unplug it or turn off its enclosure. Formerly LaCie Safe Off; not limited to LaCie drives.
+Check open files before unmounting an external drive, then get an optional reminder to unplug it or turn off its enclosure. Formerly LaCie Safe Off; works with USB, Thunderbolt, and other external physical drives regardless of brand.
 
-**[Download 2.1.1 pre-release](https://github.com/randymu/unplugcue/releases/tag/v2.1.1)** · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/randymu/unplugcue/issues)
+**[Download Releases](https://github.com/randymu/unplugcue/releases)** · [Screenshot Walkthrough](docs/SCREENSHOTS.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/randymu/unplugcue/issues)
 
 macOS 14+ · Apple Silicon / Intel universal build · No Xcode needed to run.
 
-**App language: the current interface is primarily Simplified Chinese. Documentation is available in English and Chinese; an English app interface has not been implemented.**
+**Current version: 2.2.0 (build 21).** Automatically follows macOS preferred languages (English and Simplified Chinese, falling back to English). Restart after changing system or per-app language.
 
-This is a pre-release. Mock tests and packaging checks have passed. Intel hardware and every supported macOS version have not been tested.
+This release is distributed with ad-hoc signing only (not Apple-notarized). Automated tests, universal builds, and packaging verification passed; Intel hardware and every macOS/enclosure combination remain unverified.
 
 ## Features
 
-- Discover external physical HDDs and SSDs connected over USB, Thunderbolt, and other interfaces.
-- Show applications and processes with open files to help investigate unmount failures.
-- After confirmation, request a normal unmount of all volumes on the selected physical drive. No forced unmounts or termination of other apps.
-- Remind immediately for SSDs by default; wait 60 seconds for HDDs or unknown types, with per-drive settings.
+- **Discover external physical drives** over USB, Thunderbolt, and other interfaces while excluding internal disks, network shares, disk images, and any external drive hosting the running macOS system.
+- **Session-grouped sidebar** organizing drives into **Connected**, **Safely unmounted**, and **Disconnected** (session history cleared when you quit the app).
+- **Open-file inspection** showing applications and background services using a drive, with a clean detail sheet and a **Check open files again** re-scan action—apps are never force-quit.
+- **Normal whole-drive unmounting** of all volumes on the selected physical drive after explicit confirmation. Force mode is never used.
+- **Customizable power-off reminder buffer** saved per drive (immediate by default for SSDs; waits for HDDs or unknown types—60 seconds by default, configurable between 5 and 600 seconds in Settings). The timer is a power-off reminder only, not spindle-stop sensing, and UnplugCue never cuts drive power.
+- **Ultra-clean Light & Dark interface** omitting redundant app logo/title headers from the main window, paired with a compact bottom-left tray for **Help & More** (featuring a side-by-side **Explain simply / Standard steps** plain-language toggle and offline docs) and a **Settings** button.
+- **Customizable appearance & 4 Dock icon styles**: choose **System**, **Light**, or **Dark** app appearance independently of **Dock icon** selection across 4 geometric icon styles.
+- **Dock & menu bar support** with a regular Dock icon (click to reopen the main window) and a compact menu-bar status popover with a collapsible **More** drawer.
 
-The delay is a reminder buffer, not a spindle-stop detector. UnplugCue does not control drive power.
+## Screenshots
+
+Real-use captures of the **2.2.0 (build 20)** Simplified Chinese interface (mounted drive, open-file inspection, unmount refusal, and Settings) alongside **2.2.0 (build 16)** baseline captures (empty state, countdown, completion) supplied by **randymu**:
+
+![UnplugCue showing a mounted external USB drive with per-drive 60-second reminder toggle](docs/images/02-mounted-drive.zh-CN.jpg)
+
+**Mounted → Busy / Refused / Zero open files → Settings → Countdown → Safely unmounted.** See all annotated states in the [full screenshot walkthrough](docs/SCREENSHOTS.md).
 
 ## Install
 
-Download the macOS universal ZIP under **Assets** on the release page. Extract it and drag UnplugCue.app into Applications. The automatically generated **Source code** archives are not app installers.
+1. Open the **[Releases](https://github.com/randymu/unplugcue/releases)** page and download either:
+   - **`UnplugCue-2.2.0-build21-macOS-universal.dmg`** (recommended drag-to-Applications installer with bundled offline docs), or
+   - **`UnplugCue-2.2.0-macOS-universal.zip`**.
+   *(The automatically generated **Source code** archives are not app installers.)*
+2. Drag **`UnplugCue.app`** into **Applications**. Quit any older running copy before replacing it, eject the DMG, and launch from Applications.
+3. Because the app is ad-hoc signed without Apple notarization, macOS may block the first launch. After verifying the download source, review the app in **System Settings → Privacy & Security** rather than disabling global system protections. If macOS warns about damage or malware, stop and report it instead of bypassing the check.
 
-The app is ad-hoc signed, without an Apple Developer identity signature or notarization. macOS may block the first launch. After checking the source of your download, review the prompt for this app in System Settings → Privacy & Security. Do not disable system-wide protections. If macOS reports damage or malware, stop and report it rather than blindly bypassing the warning.
-
-Notifications are optional. Denying them still allows in-window operation. Normal use does not require an administrator password, Full Disk Access, or Accessibility permission.
+Notifications are optional and can be denied without affecting in-window operation. Normal use requires no administrator password, Full Disk Access, or Accessibility permission.
 
 ## Use
 
-Save your work and wait for copying or backup jobs to finish. Select a drive, optionally inspect open files, then confirm unmounting the entire drive and wait for the current operation and reminder.
+Save your work and wait for file copies or backups to finish → select a drive → check open files if desired → click **Safely unmount drive** and confirm → wait for completion and any optional reminder.
 
-Current Chinese controls: **检查占用** = check open files; **安全卸载整盘** = safely unmount the whole drive; **关于** = About; **退出** = Quit. These are explanatory translations, not English UI labels.
-
-A whole-drive operation includes all volumes on that physical device. Do not unplug, swap, or remount it during the operation. If you remount a volume, unmount it again; do not rely on an old notification to power down. Quit when finished; the app need not stay running.
+Whole-drive unmounts cover all volumes on that physical device. Never unplug, swap, or remount during an operation. If a drive remounts, unmount it again rather than relying on an earlier notification.
 
 ## Scope and limitations
 
-Internal drives, disk images, and network volumes are excluded. An external drive hosting the running system cannot be unmounted. Multi-physical-store APFS containers and Apple software RAID are not supported; incomplete device information blocks the operation.
+- Internal drives, network volumes, disk images, multi-physical-store APFS containers, Apple software RAID, and the running system's external disk are excluded or blocked. Incomplete device/topology information disables operations.
+- Open-file results are advisory and may be incomplete due to macOS permissions; macOS decides whether unmounting is allowed.
+- An unmount timeout indicates an uncertain outcome. Wait and verify status in Disk Utility before unplugging or powering down.
 
-Open-file results may be incomplete because of macOS permissions. An open file does not necessarily prevent unmounting; macOS decides the final result. A timeout means the outcome is uncertain. Wait and check Disk Utility; do not immediately retry or power off.
-
-Read the [safety notes](docs/SAFETY.md), [privacy notice](docs/PRIVACY.md), [test coverage](docs/TESTING.md), and [uninstall instructions](docs/UNINSTALL.md). Start with a backed-up, non-critical drive. This tool does not replace backups.
+See [safety notes](docs/SAFETY.md), [privacy notice](docs/PRIVACY.md), [test coverage](docs/TESTING.md), and [uninstall instructions](docs/UNINSTALL.md). Start with a backed-up, non-critical drive; this tool does not replace backups.
 
 ## Feedback and maintenance
 
-English and Chinese reports are welcome in [Issues](https://github.com/randymu/unplugcue/issues). Include app and macOS versions, chip, drive/enclosure details, steps, and actual errors. Remove private paths, UUIDs, serial numbers, and sensitive filenames before sharing screenshots or diagnostics.
+English and Chinese reports are welcome in [Issues](https://github.com/randymu/unplugcue/issues). Include app version/build, macOS version, chip, enclosure/drive details, reproduction steps, and actual errors. Remove private paths, UUIDs, serial numbers, and sensitive filenames before sharing screenshots or diagnostics.
 
-Maintained by **randymu** in spare time. Prompt replies and feature delivery are not guaranteed. See [contribution guidance](CONTRIBUTING.md).
+Maintained by **randymu** in spare time; prompt replies and feature delivery are not guaranteed. See [contribution guidance](CONTRIBUTING.md).
 
 ## Development and license
 
-See [build instructions](docs/DEVELOPMENT.md). No third-party Swift Package dependencies are currently declared. Some internal identifiers retain LaCieSafeOff to preserve settings. This independent project is not affiliated with drive manufacturers.
+See [build instructions](docs/DEVELOPMENT.md). Swift 6, SwiftUI/AppKit, macOS 14+ target, zero third-party Swift Package dependencies. Bundle identifier is `com.randymu.UnplugCue`, with a one-time read-only migration adapter for earlier `LaCieSafeOff` reminder settings.
 
-Licensed under the [UnplugCue Free Use and Non-Sale License 1.0](LICENSE): free use, modification, and free sharing, including use at work; no sale, paid distribution, or inclusion in paid products without separate written permission. Retain attribution and license notices and identify modified distributions.
+Licensed under the [UnplugCue Free Use and Non-Sale License 1.0](LICENSE): free use, study, modification, building, and free sharing—including internal use at work—with no unauthorized sale, paid distribution, or inclusion in paid products or services. Retain attribution and license notices and mark modified copies.
 
-This is source-available software with restrictions, not OSI-defined open source. The English LICENSE is authoritative; a [Chinese explanation](LICENSE.zh-CN.md) is available.
+This is source-available software with restrictions, not OSI-defined open source. The English `LICENSE` is authoritative; a [Chinese explanation](LICENSE.zh-CN.md) is available.

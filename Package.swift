@@ -2,16 +2,18 @@
 import PackageDescription
 
 let package = Package(
-    name: "LaCieSafeOff",
+    name: "UnplugCue",
+    defaultLocalization: "en",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "LaCieSafeOff", targets: ["LaCieSafeOff"])
+        .executable(name: "UnplugCue", targets: ["UnplugCue"])
     ],
     targets: [
         .executableTarget(
-            name: "LaCieSafeOff",
-            path: "Sources/LaCieSafeOff"
+            name: "UnplugCue",
+            path: "Sources/UnplugCue",
+            resources: [.process("Localization")]
         ),
-        .testTarget(name: "LaCieSafeOffTests", dependencies: ["LaCieSafeOff"])
+        .testTarget(name: "UnplugCueTests", dependencies: ["UnplugCue"])
     ]
 )

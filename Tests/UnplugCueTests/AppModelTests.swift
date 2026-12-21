@@ -1,7 +1,7 @@
 import XCTest
-@testable import LaCieSafeOff
+@testable import UnplugCue
 
-private actor FakeDiskService: DiskServicing {
+actor FakeDiskService: DiskServicing {
     var disk: ExternalDisk?
     var occupants: [DiskOccupant] = []
     var failUnmount = false
@@ -44,6 +44,19 @@ private actor FakeDiskService: DiskServicing {
 }
 
 final class AppModelTests: XCTestCase {
+    private let settingsDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("UnplugCueTests-\(UUID().uuidString)")
+
+    override func tearDownWithError() throws {
+        if FileManager.default.fileExists(atPath: settingsDirectory.path) {
+            try FileManager.default.removeItem(at: settingsDirectory)
+        }
+    }
+
+    @MainActor private func makeModel(service: FakeDiskService) -> AppModel {
+        AppModel(service: service, monitoring: false, notificationsEnabled: false,
+                 preferencesStore: PreferencesStore(directory: settingsDirectory, legacyDirectory: nil))
+    }
+
     private func disk(mounted: Bool = true, solidState: Bool = true) -> ExternalDisk {
         ExternalDisk(id: "test-ssd", wholeDisk: "disk20", model: "Test SSD", size: 2_000_000_000_000,
                      solidState: solidState, connection: "USB", identityTokens: ["test-ssd"],
@@ -54,7 +67,7 @@ final class AppModelTests: XCTestCase {
     @MainActor func testCheckDoesNotUnmount() async {
         let d = disk()
         let fake = FakeDiskService(disk: d)
-        let model = AppModel(service: fake, monitoring: false, notificationsEnabled: false)
+        let model = makeModel(service: fake)
         await model.refreshAll()
         await model.checkOccupants(d)
         let calls = await fake.unmountCalls
@@ -69,7 +82,7 @@ final class AppModelTests: XCTestCase {
         await fake.setOccupants([DiskOccupant(pid: 123, command: "Test", displayName: "Test App", bundleIdentifier: nil,
             kind: .application, openPaths: ["/Volumes/Test/image.raw"], isExpectedSystemService: false,
             blocksSafeUnmount: true, note: nil)])
-        let model = AppModel(service: fake, monitoring: false, notificationsEnabled: false)
+        let model = makeModel(service: fake)
         await model.refreshAll()
         await model.beginSafeUnmount(d)
         let calls = await fake.unmountCalls
@@ -80,7 +93,7 @@ final class AppModelTests: XCTestCase {
         let d = disk()
         let fake = FakeDiskService(disk: d)
         await fake.setFailure(true)
-        let model = AppModel(service: fake, monitoring: false, notificationsEnabled: false)
+        let model = makeModel(service: fake)
         await model.refreshAll()
         await model.beginSafeUnmount(d)
         let checks = await fake.checks
@@ -91,7 +104,7 @@ final class AppModelTests: XCTestCase {
     @MainActor func testAlreadyUnmountedDoesNotStartOperation() async {
         let d = disk(mounted: false)
         let fake = FakeDiskService(disk: d)
-        let model = AppModel(service: fake, monitoring: false, notificationsEnabled: false)
+        let model = makeModel(service: fake)
         await model.refreshAll()
         await model.beginSafeUnmount(d)
         let calls = await fake.unmountCalls
@@ -101,7 +114,7 @@ final class AppModelTests: XCTestCase {
     @MainActor func testDisconnectedDoesNotStartUnmount() async {
         let d = disk()
         let fake = FakeDiskService(disk: nil)
-        let model = AppModel(service: fake, monitoring: false, notificationsEnabled: false)
+        let model = makeModel(service: fake)
         await model.beginSafeUnmount(d)
         let calls = await fake.unmountCalls
         XCTAssertEqual(calls, 0)
@@ -113,7 +126,7 @@ final class AppModelTests: XCTestCase {
         await fake.setOccupants([DiskOccupant(pid: 123, command: "App", displayName: "App", bundleIdentifier: nil,
             kind: .application, openPaths: ["/Volumes/Test/test.raw"], isExpectedSystemService: false,
             blocksSafeUnmount: true, note: nil)])
-        let model = AppModel(service: fake, monitoring: false, notificationsEnabled: false)
+        let model = makeModel(service: fake)
         await model.refreshAll()
         await model.checkOccupants(d)
         await fake.setOccupants([])
@@ -126,7 +139,7 @@ final class AppModelTests: XCTestCase {
     @MainActor func testRemountCancelsHDDReminder() async {
         let d = disk(solidState: false)
         let fake = FakeDiskService(disk: d)
-        let model = AppModel(service: fake, monitoring: false, notificationsEnabled: false)
+        let model = makeModel(service: fake)
         await model.refreshAll()
         await model.beginSafeUnmount(d)
         guard case .countdown = model.state(for: d) else { return XCTFail("Expected HDD countdown") }
@@ -138,7 +151,7 @@ final class AppModelTests: XCTestCase {
     @MainActor func testDiscoveryFailureRevokesSafeStatus() async {
         let d = disk()
         let fake = FakeDiskService(disk: d)
-        let model = AppModel(service: fake, monitoring: false, notificationsEnabled: false)
+        let model = makeModel(service: fake)
         await model.refreshAll()
         await model.beginSafeUnmount(d)
         XCTAssertEqual(model.state(for: d), .safeToDisconnect)
@@ -150,7 +163,7 @@ final class AppModelTests: XCTestCase {
     @MainActor func testDiscoveryFailureStopsCountdown() async {
         let d = disk(solidState: false)
         let fake = FakeDiskService(disk: d)
-        let model = AppModel(service: fake, monitoring: false, notificationsEnabled: false)
+        let model = makeModel(service: fake)
         await model.refreshAll()
         await model.beginSafeUnmount(d)
         guard case .countdown = model.state(for: d) else { return XCTFail("Expected countdown") }
@@ -163,7 +176,7 @@ final class AppModelTests: XCTestCase {
         let d = disk()
         let fake = FakeDiskService(disk: d)
         await fake.setLeavesMounted(true)
-        let model = AppModel(service: fake, monitoring: false, notificationsEnabled: false)
+        let model = makeModel(service: fake)
         await model.refreshAll()
         await model.beginSafeUnmount(d)
         XCTAssertEqual(model.state(for: d), .ready)
@@ -172,7 +185,7 @@ final class AppModelTests: XCTestCase {
     @MainActor func testUnsafeTopologyRevokesGreenStatus() async {
         let d = disk()
         let fake = FakeDiskService(disk: d)
-        let model = AppModel(service: fake, monitoring: false, notificationsEnabled: false)
+        let model = makeModel(service: fake)
         await model.refreshAll()
         await model.beginSafeUnmount(d)
         let unsafe = ExternalDisk(id: d.id, wholeDisk: d.wholeDisk, model: d.model, size: d.size,

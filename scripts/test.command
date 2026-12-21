@@ -15,4 +15,4 @@ swift build --disable-sandbox --build-tests \
   -Xlinker -rpath -Xlinker "${FRAMEWORKS}" \
   -Xlinker -L -Xlinker "${LIBRARIES}" -Xlinker -rpath -Xlinker "${LIBRARIES}"
 BIN_DIR="$(swift build --show-bin-path)"
-"${XCODE_ROOT}/usr/bin/xctest" "${BIN_DIR}/LaCieSafeOffPackageTests.xctest"
+"${XCODE_ROOT}/usr/bin/xctest" "${BIN_DIR}/UnplugCuePackageTests.xctest"

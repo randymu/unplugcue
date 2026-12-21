@@ -41,8 +41,8 @@ struct ExternalDisk: Identifiable, Equatable, Codable, Sendable {
     var mediaType: String {
         switch solidState {
         case true?: "SSD"
-        case false?: "机械硬盘"
-        case nil: "类型未知"
+        case false?: L10n.text("HDD")
+        case nil: L10n.text("Unknown type")
         }
     }
 
@@ -122,10 +122,10 @@ enum DiskInventory {
                     tokens.insert(uuid.lowercased())
                 }
                 if stores.count != 1 || parents.count != stores.count {
-                    issue = "此 APFS 容器关联多个物理存储或拓扑不完整，暂不支持整盘卸载。"
+                    issue = L10n.text("This APFS container spans multiple physical stores or has incomplete topology. Whole-drive unmounting is unsupported.")
                 }
                 if container["Volumes"] as? [[String: Any]] == nil {
-                    issue = "APFS 卷清单缺失，无法确认全部挂载状态。"
+                    issue = L10n.text("The APFS volume list is missing. The mount state of every volume cannot be verified.")
                 }
             }
 
@@ -137,10 +137,10 @@ enum DiskInventory {
             for id in physicalDevices {
                 guard let child = infos[id] else { continue }
                 if string(child, "Content") == "Apple_APFS", !mappedAPFSStores.contains(id) {
-                    issue = "APFS 容器信息不完整，无法确认全部卷；暂不允许卸载或关电提醒。"
+                    issue = L10n.text("APFS container information is incomplete. Unmounting and unplug reminders are unavailable until all volumes can be verified.")
                 }
                 if string(child, "Content")?.hasPrefix("Apple_RAID") == true {
-                    issue = "暂不支持 Apple 软件 RAID；请使用 macOS 磁盘工具处理。"
+                    issue = L10n.text("Apple software RAID is unsupported. Use macOS Disk Utility instead.")
                 }
             }
 
@@ -149,7 +149,7 @@ enum DiskInventory {
             var volumes: [DiskVolume] = []
             for id in devices.sorted() {
                 guard let child = infos[id] else {
-                    issue = "部分分区信息读取失败，无法确认整盘范围；请重新检查。"
+                    issue = L10n.text("Some partition information could not be read. Check again before unmounting the whole drive.")
                     continue
                 }
                 for key in ["DiskUUID", "MediaUUID", "VolumeUUID", "APFSVolumeUUID", "APFSContainerUUID"] {
@@ -157,7 +157,7 @@ enum DiskInventory {
                 }
                 let mount = string(child, "MountPoint")
                 if let mount, mount == "/" || mount == "/System/Volumes" || mount.hasPrefix("/System/Volumes/") {
-                    issue = "这块硬盘包含当前系统正在使用的卷，禁止在此卸载。"
+                    issue = L10n.text("This drive contains a volume used by the running system and cannot be unmounted here.")
                 }
                 let name = string(child, "VolumeName")
                 let content = string(child, "Content")
@@ -170,12 +170,12 @@ enum DiskInventory {
             }
             let sortedTokens = tokens.sorted()
             let identity = string(info, "DiskUUID", "MediaUUID")?.lowercased() ?? sortedTokens.first
-            if identity == nil { issue = "无法获取稳定的磁盘或分区 UUID，为避免误卸载暂不开放操作。" }
+            if identity == nil { issue = L10n.text("No stable disk or partition UUID is available. Operations are disabled to avoid unmounting the wrong drive.") }
             output.append(ExternalDisk(
                 id: identity ?? "unidentified-\(device)", wholeDisk: device,
-                model: string(info, "MediaName", "DeviceModel", "IORegistryEntryName") ?? "外置硬盘",
+                model: string(info, "MediaName", "DeviceModel", "IORegistryEntryName") ?? L10n.text("External drive"),
                 size: (info["TotalSize"] as? NSNumber ?? info["Size"] as? NSNumber ?? info["IOKitSize"] as? NSNumber)?.int64Value ?? 0,
-                solidState: info["SolidState"] as? Bool, connection: string(info, "BusProtocol") ?? "外置连接",
+                solidState: info["SolidState"] as? Bool, connection: string(info, "BusProtocol") ?? L10n.text("External connection"),
                 identityTokens: sortedTokens, volumes: volumes, safetyIssue: issue,
                 mediaRegistryID: (info["MediaRegistryID"] as? NSNumber)?.uint64Value,
                 physicalFingerprint: physicalFingerprint(entry: entry, infos: infos)
@@ -188,7 +188,7 @@ enum DiskInventory {
             return ExternalDisk(id: "duplicate-\(disk.wholeDisk)", wholeDisk: disk.wholeDisk, model: disk.model,
                                 size: disk.size, solidState: disk.solidState, connection: disk.connection,
                                 identityTokens: disk.identityTokens, volumes: disk.volumes,
-                                safetyIssue: "检测到重复磁盘 UUID，请断开其中一块后重新检查。",
+                                safetyIssue: L10n.text("Duplicate disk UUIDs detected. Disconnect one of these drives and check again."),
                                 mediaRegistryID: disk.mediaRegistryID, physicalFingerprint: disk.physicalFingerprint)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
